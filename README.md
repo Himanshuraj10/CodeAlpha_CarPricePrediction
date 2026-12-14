@@ -88,7 +88,7 @@ python main.py
 Run the automated unit tests:
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m pytest tests/ -v
 ```
 
 To open and run the interactive Jupyter Notebook:
