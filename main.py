@@ -3,16 +3,22 @@
 from pathlib import Path
 import sys
 
-from src.data_loader import DATASET_FILENAME, get_dataset_overview, load_car_data
+from src.data_loader import get_dataset_overview, load_car_data
 from src.preprocessing import preprocess_car_data
-from src.modeling import generate_all_charts, train_and_evaluate_models
+from src.modeling import (
+    generate_all_charts,
+    predict_car_price,
+    save_model,
+    train_and_evaluate_models,
+)
 
 
 def main() -> int:
-    """Run data loading, preprocessing, model training/evaluation, and chart generation."""
+    """Run preprocessing, model training/evaluation, model saving, and chart generation."""
     project_root = Path(__file__).resolve().parent
     data_dir = project_root / "data"
     charts_dir = project_root / "outputs" / "charts"
+    model_path = project_root / "models" / "best_car_price_model.joblib"
 
     print("=" * 72)
     print("CAR PRICE PREDICTION WITH MACHINE LEARNING")
@@ -32,14 +38,16 @@ def main() -> int:
     )
 
     df, clean_report = preprocess_car_data(raw_df)
-    print("\n2. DATA PREPROCESSING & FEATURE ENGINEERING")
+    print("\n2. DATA PREPROCESSING, FILTERING & FEATURE ENGINEERING")
     print(
-        f"  - Clean rows: {clean_report['clean_rows']} "
-        f"({clean_report['duplicates_removed']} exact duplicates removed)\n"
+        f"  - Duplicates removed: {clean_report['duplicates_removed']}\n"
+        f"  - Motorcycle/two-wheeler records removed: {clean_report['two_wheelers_removed']}\n"
+        f"  - Target nulls dropped: {clean_report['target_nulls_dropped']} | "
+        f"Feature nulls detected (imputed in pipeline): {clean_report['feature_nulls_detected']}\n"
+        f"  - Clean used-car rows: {clean_report['clean_rows']} "
+        f"({clean_report['unique_car_names']} unique car models)\n"
         f"  - Years: {clean_report['year_min']} to {clean_report['year_max']} "
-        f"(Car_Age reference year: {clean_report['reference_year_for_age']})\n"
-        f"  - Unique car names: {clean_report['unique_car_names']} | "
-        f"Remaining nulls: {clean_report['remaining_nulls']}"
+        f"(Car_Age reference year: {clean_report['reference_year_for_age']})"
     )
 
     print("\n3. TARGET SUMMARY (Selling_Price in Lakhs INR)")
@@ -60,8 +68,29 @@ def main() -> int:
     print(eval_results["metrics_df"].to_string(index=False))
     print(f"\n  -> Best Model by Test R2: {eval_results['best_model_name']}")
 
+    saved_path = save_model(eval_results["best_pipeline"], model_path)
+    print(f"\n5. MODEL SAVED\n  - {saved_path.relative_to(project_root)}")
+
+    sample_car = {
+        "Present_Price": 9.85,
+        "Driven_kms": 25000,
+        "Year": 2016,
+        "Fuel_Type": "Petrol",
+        "Selling_type": "Dealer",
+        "Transmission": "Manual",
+        "Owner": 0,
+    }
+    predicted_price = predict_car_price(
+        sample_car,
+        model_path=saved_path,
+        reference_year=clean_report["reference_year_for_age"],
+    )
+    print("\n6. SAMPLE NEW CAR PREDICTION")
+    print(f"  - Input: {sample_car}")
+    print(f"  - Predicted Selling Price: {predicted_price:.2f} Lakhs INR")
+
     chart_paths = generate_all_charts(df, eval_results, charts_dir)
-    print("\n5. CHARTS GENERATED")
+    print("\n7. CHARTS GENERATED")
     for path in chart_paths:
         print(f"  - {path.relative_to(project_root)}")
 

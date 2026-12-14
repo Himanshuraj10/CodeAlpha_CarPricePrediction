@@ -1,4 +1,4 @@
-"""Data cleaning and feature engineering utilities for Car Price Prediction."""
+"""Data cleaning, filtering, and feature engineering utilities for Car Price Prediction."""
 
 import pandas as pd
 
@@ -7,16 +7,44 @@ TARGET_COL = "Selling_Price"
 NUMERIC_FEATURES = ["Present_Price", "Driven_kms", "Car_Age", "Owner"]
 CATEGORICAL_FEATURES = ["Fuel_Type", "Selling_type", "Transmission"]
 
+# Known two-wheeler (motorcycle/scooter) prefixes in 'car data.csv'
+TWO_WHEELER_PREFIXES = (
+    "activa",
+    "bajaj",
+    "hero",
+    "honda activa",
+    "honda cb",
+    "honda cbr",
+    "honda dream",
+    "honda karizma",
+    "hyosung",
+    "ktm",
+    "mahindra mojo",
+    "royal enfield",
+    "suzuki access",
+    "tvs",
+    "um renegade",
+    "yamaha",
+)
+
+
+def is_two_wheeler(car_name: str) -> bool:
+    """Return True if Car_Name corresponds to a motorcycle or scooter."""
+    normalized = str(car_name).strip().lower()
+    return normalized.startswith(TWO_WHEELER_PREFIXES)
+
 
 def preprocess_car_data(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """
-    Clean 'car data.csv' and engineer domain-relevant features.
+    Clean 'car data.csv', remove motorcycle records, and engineer features.
 
     Steps:
     - Strip whitespace from column names and string columns.
     - Drop exact duplicate rows and record exact count removed.
-    - Convert numeric columns explicitly.
-    - Engineer 'Car_Age' = (max(Year) + 1) - Year so all cars have age >= 1.
+    - Filter out motorcycle/two-wheeler records so only used cars remain.
+    - Drop rows with missing target ('Selling_Price') if any; feature nulls are
+      recorded and handled via imputation in the scikit-learn preprocessing pipeline.
+    - Convert numeric columns and engineer 'Car_Age' = (max(Year) + 1) - Year.
     """
     df = raw_df.copy()
     df.columns = [col.strip() for col in df.columns]
@@ -28,17 +56,34 @@ def preprocess_car_data(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     duplicate_count = int(df.duplicated().sum())
     df = df.drop_duplicates().reset_index(drop=True)
 
+    two_wheeler_mask = df["Car_Name"].apply(is_two_wheeler)
+    two_wheelers_removed = int(two_wheeler_mask.sum())
+    df = df[~two_wheeler_mask].reset_index(drop=True)
+
     for col in ["Year", "Selling_Price", "Present_Price", "Driven_kms", "Owner"]:
-        df[col] = pd.to_numeric(df[col], errors="raise")
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    target_nulls_dropped = int(df[TARGET_COL].isna().sum())
+    if target_nulls_dropped > 0:
+        df = df.dropna(subset=[TARGET_COL]).reset_index(drop=True)
+
+    # If Year has missing values, impute with median before computing Car_Age
+    if df["Year"].isna().any():
+        df["Year"] = df["Year"].fillna(df["Year"].median())
 
     reference_year = int(df["Year"].max()) + 1
     df["Car_Age"] = reference_year - df["Year"]
 
+    feature_cols = NUMERIC_FEATURES + CATEGORICAL_FEATURES
+    feature_nulls_detected = int(df[feature_cols].isna().sum().sum())
+
     report = {
         "raw_rows": int(raw_df.shape[0]),
         "duplicates_removed": duplicate_count,
+        "two_wheelers_removed": two_wheelers_removed,
+        "target_nulls_dropped": target_nulls_dropped,
+        "feature_nulls_detected": feature_nulls_detected,
         "clean_rows": int(df.shape[0]),
-        "remaining_nulls": int(df.isna().sum().sum()),
         "reference_year_for_age": reference_year,
         "year_min": int(df["Year"].min()),
         "year_max": int(df["Year"].max()),

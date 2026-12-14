@@ -1,12 +1,14 @@
-"""Model training, evaluation, and visualization for Car Price Prediction."""
+"""Model training, evaluation, persistence, prediction, and visualization."""
 
 from pathlib import Path
+import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import cross_val_score, train_test_split
@@ -22,17 +24,27 @@ plt.rcParams["savefig.dpi"] = 150
 plt.rcParams["axes.titlesize"] = 13
 plt.rcParams["axes.labelsize"] = 11
 
+DEFAULT_REFERENCE_YEAR = 2019
+
 
 def build_preprocessor() -> ColumnTransformer:
-    """Create preprocessing transformer for numeric and categorical features."""
+    """Create preprocessing transformer with missing-value imputation, scaling, and encoding."""
+    numeric_transformer = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ]
+    )
+    categorical_transformer = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("encoder", OneHotEncoder(drop="first", handle_unknown="ignore")),
+        ]
+    )
     return ColumnTransformer(
         transformers=[
-            ("num", StandardScaler(), NUMERIC_FEATURES),
-            (
-                "cat",
-                OneHotEncoder(drop="first", handle_unknown="ignore"),
-                CATEGORICAL_FEATURES,
-            ),
+            ("num", numeric_transformer, NUMERIC_FEATURES),
+            ("cat", categorical_transformer, CATEGORICAL_FEATURES),
         ]
     )
 
@@ -87,7 +99,11 @@ def train_and_evaluate_models(
         )
         fitted_pipelines[name] = (pipe, y_pred)
 
-    metrics_df = pd.DataFrame(results).sort_values("Test_R2", ascending=False).reset_index(drop=True)
+    metrics_df = (
+        pd.DataFrame(results)
+        .sort_values("Test_R2", ascending=False)
+        .reset_index(drop=True)
+    )
     best_model_name = str(metrics_df.iloc[0]["Model"])
     best_pipe, best_pred = fitted_pipelines[best_model_name]
 
@@ -100,6 +116,45 @@ def train_and_evaluate_models(
         "y_test": y_test,
         "best_predictions": best_pred,
     }
+
+
+def save_model(pipeline: Pipeline, model_path: Path) -> Path:
+    """Persist the trained scikit-learn Pipeline to disk using joblib."""
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(pipeline, model_path)
+    return model_path
+
+
+def predict_car_price(
+    car_features: dict,
+    model_path: Path | None = None,
+    pipeline: Pipeline | None = None,
+    reference_year: int = DEFAULT_REFERENCE_YEAR,
+) -> float:
+    """
+    Predict used car selling price (in Lakhs INR) for a single car's features.
+
+    Provide either a fitted `pipeline` or a `model_path` to a saved joblib pipeline.
+    Accepts either `Car_Age` directly or `Year` (converted using `reference_year`).
+    """
+    if pipeline is None:
+        if model_path is None:
+            raise ValueError("Provide either 'pipeline' or 'model_path'.")
+        if not model_path.exists():
+            raise FileNotFoundError(f"Saved model not found at '{model_path}'.")
+        pipeline = joblib.load(model_path)
+
+    row = dict(car_features)
+    if "Car_Age" not in row or row["Car_Age"] is None:
+        if "Year" in row and row["Year"] is not None:
+            row["Car_Age"] = reference_year - int(row["Year"])
+        else:
+            row["Car_Age"] = np.nan
+
+    feature_cols = NUMERIC_FEATURES + CATEGORICAL_FEATURES
+    input_df = pd.DataFrame([{col: row.get(col, np.nan) for col in feature_cols}])
+    predicted_price = float(pipeline.predict(input_df)[0])
+    return round(max(0.0, predicted_price), 2)
 
 
 def plot_selling_price_distribution(df: pd.DataFrame, charts_dir: Path) -> Path:
@@ -121,13 +176,13 @@ def plot_selling_price_distribution(df: pd.DataFrame, charts_dir: Path) -> Path:
         linewidth=1.8,
         label=f"Median ({df[TARGET_COL].median():.2f})",
     )
-    axes[0].set_title("Distribution of Car Selling Price (Lakhs INR)")
+    axes[0].set_title("Distribution of Used Car Selling Price (Lakhs INR)")
     axes[0].set_xlabel("Selling Price (Lakhs INR)")
     axes[0].set_ylabel("Count")
     axes[0].legend()
 
     sns.boxplot(x=df[TARGET_COL], color="#6baed6", ax=axes[1])
-    axes[1].set_title("Boxplot of Car Selling Price")
+    axes[1].set_title("Boxplot of Used Car Selling Price")
     axes[1].set_xlabel("Selling Price (Lakhs INR)")
 
     fig.tight_layout()
