@@ -1,0 +1,307 @@
+"""Model training, evaluation, and visualization for Car Price Prediction."""
+
+from pathlib import Path
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from src.preprocessing import CATEGORICAL_FEATURES, NUMERIC_FEATURES, TARGET_COL
+
+
+sns.set_theme(style="whitegrid", context="notebook")
+plt.rcParams["figure.dpi"] = 150
+plt.rcParams["savefig.dpi"] = 150
+plt.rcParams["axes.titlesize"] = 13
+plt.rcParams["axes.labelsize"] = 11
+
+
+def build_preprocessor() -> ColumnTransformer:
+    """Create preprocessing transformer for numeric and categorical features."""
+    return ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), NUMERIC_FEATURES),
+            (
+                "cat",
+                OneHotEncoder(drop="first", handle_unknown="ignore"),
+                CATEGORICAL_FEATURES,
+            ),
+        ]
+    )
+
+
+def train_and_evaluate_models(
+    df: pd.DataFrame, test_size: float = 0.2, random_state: int = 42
+) -> dict:
+    """Train multiple regression models and return metrics + best model predictions."""
+    feature_cols = NUMERIC_FEATURES + CATEGORICAL_FEATURES
+    X = df[feature_cols]
+    y = df[TARGET_COL]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=test_size, random_state=random_state
+    )
+
+    models = {
+        "Linear Regression": LinearRegression(),
+        "Ridge Regression": Ridge(alpha=1.0),
+        "Random Forest": RandomForestRegressor(
+            n_estimators=200, random_state=random_state
+        ),
+        "Gradient Boosting": GradientBoostingRegressor(random_state=random_state),
+    }
+
+    results = []
+    fitted_pipelines = {}
+
+    for name, estimator in models.items():
+        pipe = Pipeline(
+            steps=[
+                ("preprocessor", build_preprocessor()),
+                ("regressor", estimator),
+            ]
+        )
+        cv_r2 = float(cross_val_score(pipe, X_train, y_train, cv=5, scoring="r2").mean())
+        pipe.fit(X_train, y_train)
+        y_pred = pipe.predict(X_test)
+
+        r2 = float(r2_score(y_test, y_pred))
+        rmse = float(np.sqrt(mean_squared_error(y_test, y_pred)))
+        mae = float(mean_absolute_error(y_test, y_pred))
+
+        results.append(
+            {
+                "Model": name,
+                "CV_R2_Mean": round(cv_r2, 4),
+                "Test_R2": round(r2, 4),
+                "Test_RMSE": round(rmse, 4),
+                "Test_MAE": round(mae, 4),
+            }
+        )
+        fitted_pipelines[name] = (pipe, y_pred)
+
+    metrics_df = pd.DataFrame(results).sort_values("Test_R2", ascending=False).reset_index(drop=True)
+    best_model_name = str(metrics_df.iloc[0]["Model"])
+    best_pipe, best_pred = fitted_pipelines[best_model_name]
+
+    return {
+        "metrics_df": metrics_df,
+        "best_model_name": best_model_name,
+        "best_pipeline": best_pipe,
+        "X_train_shape": X_train.shape,
+        "X_test_shape": X_test.shape,
+        "y_test": y_test,
+        "best_predictions": best_pred,
+    }
+
+
+def plot_selling_price_distribution(df: pd.DataFrame, charts_dir: Path) -> Path:
+    """Save Chart 1: Distribution and boxplot of Selling_Price."""
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    sns.histplot(df[TARGET_COL], bins=25, kde=True, color="#1f4e78", ax=axes[0])
+    axes[0].axvline(
+        df[TARGET_COL].mean(),
+        color="crimson",
+        linestyle="--",
+        linewidth=1.6,
+        label=f"Mean ({df[TARGET_COL].mean():.2f})",
+    )
+    axes[0].axvline(
+        df[TARGET_COL].median(),
+        color="darkgreen",
+        linestyle=":",
+        linewidth=1.8,
+        label=f"Median ({df[TARGET_COL].median():.2f})",
+    )
+    axes[0].set_title("Distribution of Car Selling Price (Lakhs INR)")
+    axes[0].set_xlabel("Selling Price (Lakhs INR)")
+    axes[0].set_ylabel("Count")
+    axes[0].legend()
+
+    sns.boxplot(x=df[TARGET_COL], color="#6baed6", ax=axes[1])
+    axes[1].set_title("Boxplot of Car Selling Price")
+    axes[1].set_xlabel("Selling Price (Lakhs INR)")
+
+    fig.tight_layout()
+    out_path = charts_dir / "01_selling_price_distribution.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_feature_relationships(df: pd.DataFrame, charts_dir: Path) -> Path:
+    """Save Chart 2: Present_Price and Car_Age relationships with Selling_Price."""
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.5))
+
+    sns.scatterplot(
+        data=df,
+        x="Present_Price",
+        y=TARGET_COL,
+        hue="Fuel_Type",
+        alpha=0.8,
+        ax=axes[0],
+    )
+    axes[0].set_title("Present Price vs Selling Price by Fuel Type")
+    axes[0].set_xlabel("Present Showroom Price (Lakhs INR)")
+    axes[0].set_ylabel("Selling Price (Lakhs INR)")
+
+    sns.scatterplot(
+        data=df,
+        x="Car_Age",
+        y=TARGET_COL,
+        hue="Transmission",
+        alpha=0.8,
+        ax=axes[1],
+    )
+    axes[1].set_title("Car Age vs Selling Price by Transmission")
+    axes[1].set_xlabel("Car Age (Years)")
+    axes[1].set_ylabel("Selling Price (Lakhs INR)")
+
+    fig.tight_layout()
+    out_path = charts_dir / "02_feature_relationships.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_categorical_price_analysis(df: pd.DataFrame, charts_dir: Path) -> Path:
+    """Save Chart 3: Selling_Price across Fuel_Type, Selling_type, and Transmission."""
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+    sns.boxplot(
+        data=df, x="Fuel_Type", y=TARGET_COL, hue="Fuel_Type", legend=False, ax=axes[0]
+    )
+    axes[0].set_title("Selling Price by Fuel Type")
+    axes[0].set_xlabel("Fuel Type")
+    axes[0].set_ylabel("Selling Price (Lakhs INR)")
+
+    sns.boxplot(
+        data=df, x="Selling_type", y=TARGET_COL, hue="Selling_type", legend=False, ax=axes[1]
+    )
+    axes[1].set_title("Selling Price by Seller Type")
+    axes[1].set_xlabel("Selling Type")
+    axes[1].set_ylabel("Selling Price (Lakhs INR)")
+
+    sns.boxplot(
+        data=df, x="Transmission", y=TARGET_COL, hue="Transmission", legend=False, ax=axes[2]
+    )
+    axes[2].set_title("Selling Price by Transmission")
+    axes[2].set_xlabel("Transmission")
+    axes[2].set_ylabel("Selling Price (Lakhs INR)")
+
+    fig.tight_layout()
+    out_path = charts_dir / "03_categorical_price_analysis.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_correlation_heatmap(df: pd.DataFrame, charts_dir: Path) -> Path:
+    """Save Chart 4: Correlation matrix for numeric variables."""
+    cols = [TARGET_COL] + NUMERIC_FEATURES
+    fig, ax = plt.subplots(figsize=(8, 6))
+    corr = df[cols].corr()
+    sns.heatmap(corr, annot=True, fmt=".2f", cmap="coolwarm", vmin=-1, vmax=1, ax=ax)
+    ax.set_title("Correlation Matrix: Numeric Car Features & Selling Price")
+    fig.tight_layout()
+
+    out_path = charts_dir / "04_correlation_heatmap.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_model_comparison(metrics_df: pd.DataFrame, charts_dir: Path) -> Path:
+    """Save Chart 5: Test R2 and RMSE comparison across regression models."""
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    sns.barplot(
+        data=metrics_df,
+        x="Test_R2",
+        y="Model",
+        hue="Model",
+        palette="viridis",
+        legend=False,
+        ax=axes[0],
+    )
+    axes[0].set_title("Model Comparison: Test R² Score (Higher is Better)")
+    axes[0].set_xlabel("Test R² Score")
+    axes[0].set_ylabel("Model")
+    axes[0].set_xlim(0, 1.05)
+
+    sns.barplot(
+        data=metrics_df,
+        x="Test_RMSE",
+        y="Model",
+        hue="Model",
+        palette="magma",
+        legend=False,
+        ax=axes[1],
+    )
+    axes[1].set_title("Model Comparison: Test RMSE (Lower is Better)")
+    axes[1].set_xlabel("Test RMSE (Lakhs INR)")
+    axes[1].set_ylabel("")
+
+    fig.tight_layout()
+    out_path = charts_dir / "05_model_comparison.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_actual_vs_predicted(
+    y_test: pd.Series, y_pred: np.ndarray, model_name: str, charts_dir: Path
+) -> Path:
+    """Save Chart 6: Actual vs Predicted Selling Price and Residual Plot."""
+    residuals = y_test.values - y_pred
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.5))
+
+    axes[0].scatter(y_test, y_pred, alpha=0.8, color="#1f4e78", edgecolors="white")
+    min_val = min(float(y_test.min()), float(y_pred.min()))
+    max_val = max(float(y_test.max()), float(y_pred.max()))
+    axes[0].plot([min_val, max_val], [min_val, max_val], "r--", linewidth=1.6, label="Ideal Fit")
+    axes[0].set_title(f"Actual vs Predicted Price ({model_name})")
+    axes[0].set_xlabel("Actual Selling Price (Lakhs INR)")
+    axes[0].set_ylabel("Predicted Selling Price (Lakhs INR)")
+    axes[0].legend()
+
+    axes[1].scatter(y_pred, residuals, alpha=0.8, color="#d95f02", edgecolors="white")
+    axes[1].axhline(0, color="black", linestyle="--", linewidth=1.4)
+    axes[1].set_title(f"Residuals vs Predicted ({model_name})")
+    axes[1].set_xlabel("Predicted Selling Price (Lakhs INR)")
+    axes[1].set_ylabel("Residual (Actual - Predicted)")
+
+    fig.tight_layout()
+    out_path = charts_dir / "06_actual_vs_predicted_and_residuals.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def generate_all_charts(
+    df: pd.DataFrame, eval_results: dict, charts_dir: Path
+) -> list[Path]:
+    """Generate and save all EDA and model evaluation charts into charts_dir."""
+    plt.switch_backend("Agg")
+    charts_dir.mkdir(parents=True, exist_ok=True)
+    return [
+        plot_selling_price_distribution(df, charts_dir),
+        plot_feature_relationships(df, charts_dir),
+        plot_categorical_price_analysis(df, charts_dir),
+        plot_correlation_heatmap(df, charts_dir),
+        plot_model_comparison(eval_results["metrics_df"], charts_dir),
+        plot_actual_vs_predicted(
+            eval_results["y_test"],
+            eval_results["best_predictions"],
+            eval_results["best_model_name"],
+            charts_dir,
+        ),
+    ]
