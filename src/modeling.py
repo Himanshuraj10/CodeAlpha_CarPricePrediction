@@ -52,7 +52,10 @@ def build_preprocessor() -> ColumnTransformer:
 def train_and_evaluate_models(
     df: pd.DataFrame, test_size: float = 0.2, random_state: int = 42
 ) -> dict:
-    """Train multiple regression models and return metrics + best model predictions."""
+    """
+    Train 4 regression models, select the best model by 5-fold CV R2,
+    and evaluate all models on the held-out test set.
+    """
     feature_cols = NUMERIC_FEATURES + CATEGORICAL_FEATURES
     X = df[feature_cols]
     y = df[TARGET_COL]
@@ -85,23 +88,26 @@ def train_and_evaluate_models(
         y_pred = pipe.predict(X_test)
 
         r2 = float(r2_score(y_test, y_pred))
-        rmse = float(np.sqrt(mean_squared_error(y_test, y_pred)))
         mae = float(mean_absolute_error(y_test, y_pred))
+        mse = float(mean_squared_error(y_test, y_pred))
+        rmse = float(np.sqrt(mse))
 
         results.append(
             {
                 "Model": name,
                 "CV_R2_Mean": round(cv_r2, 4),
                 "Test_R2": round(r2, 4),
-                "Test_RMSE": round(rmse, 4),
                 "Test_MAE": round(mae, 4),
+                "Test_MSE": round(mse, 4),
+                "Test_RMSE": round(rmse, 4),
             }
         )
         fitted_pipelines[name] = (pipe, y_pred)
 
+    # Select best model strictly based on cross-validation performance
     metrics_df = (
         pd.DataFrame(results)
-        .sort_values("Test_R2", ascending=False)
+        .sort_values("CV_R2_Mean", ascending=False)
         .reset_index(drop=True)
     )
     best_model_name = str(metrics_df.iloc[0]["Model"])
@@ -125,6 +131,23 @@ def save_model(pipeline: Pipeline, model_path: Path) -> Path:
     return model_path
 
 
+def _validate_car_inputs(row: dict, reference_year: int) -> None:
+    """Validate numeric car feature inputs when provided (non-None)."""
+    for col in ("Present_Price", "Driven_kms", "Owner", "Car_Age"):
+        val = row.get(col)
+        if val is not None and not pd.isna(val):
+            if float(val) < 0:
+                raise ValueError(f"'{col}' must be non-negative, got {val}.")
+
+    year = row.get("Year")
+    if year is not None and not pd.isna(year):
+        year_int = int(year)
+        if year_int < 1900 or year_int > reference_year:
+            raise ValueError(
+                f"'Year' must be between 1900 and {reference_year}, got {year}."
+            )
+
+
 def predict_car_price(
     car_features: dict,
     model_path: Path | None = None,
@@ -145,6 +168,8 @@ def predict_car_price(
         pipeline = joblib.load(model_path)
 
     row = dict(car_features)
+    _validate_car_inputs(row, reference_year)
+
     if "Car_Age" not in row or row["Car_Age"] is None:
         if "Year" in row and row["Year"] is not None:
             row["Car_Age"] = reference_year - int(row["Year"])
@@ -275,20 +300,20 @@ def plot_correlation_heatmap(df: pd.DataFrame, charts_dir: Path) -> Path:
 
 
 def plot_model_comparison(metrics_df: pd.DataFrame, charts_dir: Path) -> Path:
-    """Save Chart 5: Test R2 and RMSE comparison across regression models."""
+    """Save Chart 5: CV R2, Test R2, and Test RMSE comparison across regression models."""
     fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 
     sns.barplot(
         data=metrics_df,
-        x="Test_R2",
+        x="CV_R2_Mean",
         y="Model",
         hue="Model",
         palette="viridis",
         legend=False,
         ax=axes[0],
     )
-    axes[0].set_title("Model Comparison: Test R² Score (Higher is Better)")
-    axes[0].set_xlabel("Test R² Score")
+    axes[0].set_title("Model Comparison: 5-Fold CV R² (Higher is Better)")
+    axes[0].set_xlabel("5-Fold CV R² Score")
     axes[0].set_ylabel("Model")
     axes[0].set_xlim(0, 1.05)
 

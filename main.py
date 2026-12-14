@@ -43,7 +43,8 @@ def main() -> int:
         f"  - Duplicates removed: {clean_report['duplicates_removed']}\n"
         f"  - Motorcycle/two-wheeler records removed: {clean_report['two_wheelers_removed']}\n"
         f"  - Target nulls dropped: {clean_report['target_nulls_dropped']} | "
-        f"Feature nulls detected (imputed in pipeline): {clean_report['feature_nulls_detected']}\n"
+        f"Invalid rows removed: {clean_report['invalid_rows_removed']}\n"
+        f"  - Feature nulls detected (imputed in pipeline): {clean_report['feature_nulls_detected']}\n"
         f"  - Clean used-car rows: {clean_report['clean_rows']} "
         f"({clean_report['unique_car_names']} unique car models)\n"
         f"  - Years: {clean_report['year_min']} to {clean_report['year_max']} "
@@ -66,7 +67,7 @@ def main() -> int:
         f"Test shape: {eval_results['X_test_shape']}"
     )
     print(eval_results["metrics_df"].to_string(index=False))
-    print(f"\n  -> Best Model by Test R2: {eval_results['best_model_name']}")
+    print(f"\n  -> Best Model Selected (by 5-Fold CV R2): {eval_results['best_model_name']}")
 
     saved_path = save_model(eval_results["best_pipeline"], model_path)
     print(f"\n5. MODEL SAVED\n  - {saved_path.relative_to(project_root)}")

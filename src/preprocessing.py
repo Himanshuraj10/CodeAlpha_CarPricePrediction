@@ -1,4 +1,4 @@
-"""Data cleaning, filtering, and feature engineering utilities for Car Price Prediction."""
+"""Data cleaning, validation, filtering, and feature engineering utilities."""
 
 import pandas as pd
 
@@ -36,15 +36,15 @@ def is_two_wheeler(car_name: str) -> bool:
 
 def preprocess_car_data(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """
-    Clean 'car data.csv', remove motorcycle records, and engineer features.
+    Clean 'car data.csv', remove motorcycle records, validate values, and engineer features.
 
     Steps:
     - Strip whitespace from column names and string columns.
     - Drop exact duplicate rows and record exact count removed.
     - Filter out motorcycle/two-wheeler records so only used cars remain.
-    - Drop rows with missing target ('Selling_Price') if any; feature nulls are
-      recorded and handled via imputation in the scikit-learn preprocessing pipeline.
-    - Convert numeric columns and engineer 'Car_Age' = (max(Year) + 1) - Year.
+    - Coerce numeric columns and drop rows with missing target ('Selling_Price').
+    - Validate numeric bounds (non-negative prices/kms/owner, Year >= 1900).
+    - Engineer 'Car_Age' = (max(Year) + 1) - Year.
     """
     df = raw_df.copy()
     df.columns = [col.strip() for col in df.columns]
@@ -67,7 +67,18 @@ def preprocess_car_data(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     if target_nulls_dropped > 0:
         df = df.dropna(subset=[TARGET_COL]).reset_index(drop=True)
 
-    # If Year has missing values, impute with median before computing Car_Age
+    # Validate non-negative values and plausible manufacturing years
+    invalid_mask = (
+        (df["Selling_Price"] < 0)
+        | (df["Present_Price"] < 0)
+        | (df["Driven_kms"] < 0)
+        | (df["Owner"] < 0)
+        | (df["Year"] < 1900)
+    )
+    invalid_rows_removed = int(invalid_mask.sum())
+    if invalid_rows_removed > 0:
+        df = df[~invalid_mask].reset_index(drop=True)
+
     if df["Year"].isna().any():
         df["Year"] = df["Year"].fillna(df["Year"].median())
 
@@ -82,6 +93,7 @@ def preprocess_car_data(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "duplicates_removed": duplicate_count,
         "two_wheelers_removed": two_wheelers_removed,
         "target_nulls_dropped": target_nulls_dropped,
+        "invalid_rows_removed": invalid_rows_removed,
         "feature_nulls_detected": feature_nulls_detected,
         "clean_rows": int(df.shape[0]),
         "reference_year_for_age": reference_year,
