@@ -57,7 +57,7 @@ CodeAlpha_CarPricePrediction/
 │   ├── preprocessing.py
 │   └── modeling.py
 ├── tests/
-│   └── test_car_price_prediction.py
+│   └── test_pipeline.py
 ├── main.py
 ├── requirements.txt
 ├── README.md

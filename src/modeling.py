@@ -73,9 +73,10 @@ def train_and_evaluate_models(
         "Gradient Boosting": GradientBoostingRegressor(random_state=random_state),
     }
 
-    results = []
-    fitted_pipelines = {}
+    cv_records = []
+    pipelines = {}
 
+    # 1. Cross-validation on training set only (no test leakage)
     for name, estimator in models.items():
         pipe = Pipeline(
             steps=[
@@ -84,6 +85,18 @@ def train_and_evaluate_models(
             ]
         )
         cv_r2 = float(cross_val_score(pipe, X_train, y_train, cv=5, scoring="r2").mean())
+        cv_records.append((name, cv_r2, pipe))
+
+    # 2. Select best model strictly by highest 5-fold CV R2
+    cv_records.sort(key=lambda item: item[1], reverse=True)
+    best_model_name = cv_records[0][0]
+
+    # 3. Fit on full training set and evaluate on held-out test set
+    results = []
+    best_pipe = None
+    best_pred = None
+
+    for name, cv_r2, pipe in cv_records:
         pipe.fit(X_train, y_train)
         y_pred = pipe.predict(X_test)
 
@@ -102,16 +115,12 @@ def train_and_evaluate_models(
                 "Test_RMSE": round(rmse, 4),
             }
         )
-        fitted_pipelines[name] = (pipe, y_pred)
+        pipelines[name] = (pipe, y_pred)
+        if name == best_model_name:
+            best_pipe = pipe
+            best_pred = y_pred
 
-    # Select best model strictly based on cross-validation performance
-    metrics_df = (
-        pd.DataFrame(results)
-        .sort_values("CV_R2_Mean", ascending=False)
-        .reset_index(drop=True)
-    )
-    best_model_name = str(metrics_df.iloc[0]["Model"])
-    best_pipe, best_pred = fitted_pipelines[best_model_name]
+    metrics_df = pd.DataFrame(results)
 
     return {
         "metrics_df": metrics_df,

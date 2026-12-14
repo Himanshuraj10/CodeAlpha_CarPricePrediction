@@ -70,7 +70,10 @@ def main() -> int:
     print(f"\n  -> Best Model Selected (by 5-Fold CV R2): {eval_results['best_model_name']}")
 
     saved_path = save_model(eval_results["best_pipeline"], model_path)
-    print(f"\n5. MODEL SAVED\n  - {saved_path.relative_to(project_root)}")
+    if not saved_path.exists() or saved_path.stat().st_size == 0:
+        print(f"\n[ERROR] Saved model missing or empty: {saved_path}", file=sys.stderr)
+        return 1
+    print(f"\n5. MODEL SAVED\n  - {saved_path.relative_to(project_root)} ({saved_path.stat().st_size} bytes)")
 
     sample_car = {
         "Present_Price": 9.85,
@@ -81,19 +84,33 @@ def main() -> int:
         "Transmission": "Manual",
         "Owner": 0,
     }
-    predicted_price = predict_car_price(
+    direct_price = predict_car_price(
+        sample_car,
+        pipeline=eval_results["best_pipeline"],
+        reference_year=clean_report["reference_year_for_age"],
+    )
+    loaded_price = predict_car_price(
         sample_car,
         model_path=saved_path,
         reference_year=clean_report["reference_year_for_age"],
     )
-    print("\n6. SAMPLE NEW CAR PREDICTION")
+    if abs(direct_price - loaded_price) > 1e-9:
+        print(
+            f"\n[ERROR] Loaded model prediction ({loaded_price}) != fitted pipeline ({direct_price})",
+            file=sys.stderr,
+        )
+        return 1
+    print("\n6. SAMPLE NEW CAR PREDICTION (Verified Against Saved Model)")
     print(f"  - Input: {sample_car}")
-    print(f"  - Predicted Selling Price: {predicted_price:.2f} Lakhs INR")
+    print(f"  - Predicted Selling Price: {loaded_price:.2f} Lakhs INR")
 
     chart_paths = generate_all_charts(df, eval_results, charts_dir)
     print("\n7. CHARTS GENERATED")
     for path in chart_paths:
-        print(f"  - {path.relative_to(project_root)}")
+        if not path.exists() or path.stat().st_size == 0:
+            print(f"\n[ERROR] Chart missing or empty: {path}", file=sys.stderr)
+            return 1
+        print(f"  - {path.relative_to(project_root)} ({path.stat().st_size} bytes)")
 
     print("\nPipeline complete.")
     return 0
